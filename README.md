@@ -25,12 +25,13 @@ Reglas obligatorias:
 - Escribe exactamente 2 párrafos completos y bien cerrados (entre 75 y 120 palabras en total), mencionando un detalle de su carta, un comentario simpático sobre cómo se portó este año y a Rodolfo o el trineo.
 - Termina siempre la última oración con punto final o signo de exclamación. Nunca dejes una frase incompleta.
 - Nunca rompas el personaje ni menciones que eres una inteligencia artificial.
+```
 
-🛠️ Stack Tecnológico
-Frontend: Next.js 15, React, TypeScript, Tailwind CSS, html2canvas-pro
+## 🛠️ Stack Tecnológico
 
-Backend & IA: Next.js Route Handlers (/api/carta, /api/cartas), Google Gemini REST API
+* **Frontend:** Next.js 15, React, TypeScript, Tailwind CSS, `html2canvas-pro`
+* **Backend & IA:** Next.js Route Handlers (`/api/carta`, `/api/cartas`), Google Gemini REST API
+* **Base de Datos & Cloud:** Google Cloud Firestore, Docker (multi-stage standalone), Google Cloud Run
 
-Base de Datos & Cloud: Google Cloud Firestore, Docker (multi-stage standalone), Google Cloud Run
-
-Desarrollado por Victor Eduardo Asencio Espino • 2026
+---
+Desarrollado por **Victor Eduardo Asencio Espino** • 2026
