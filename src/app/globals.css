@@ -1,0 +1,25 @@
+@import "tailwindcss";
+
+:root {
+  --background: #fdf8f2;
+  --foreground: #2b1d17;
+}
+
+body {
+  background-color: var(--background);
+  color: var(--foreground);
+}
+
+.postcard-border {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    #b91c1c 0px,
+    #b91c1c 12px,
+    #fdf8f2 12px,
+    #fdf8f2 20px,
+    #166534 20px,
+    #166534 32px,
+    #fdf8f2 32px,
+    #fdf8f2 40px
+  );
+}
