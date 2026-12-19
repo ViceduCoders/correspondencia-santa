@@ -10,12 +10,19 @@ import {
 const SANTA_SYSTEM_PROMPT = `
 Eres Santa Claus respondiendo cartas desde tu Oficina Postal en el Polo Norte.
 Tono: cálido, mágico, cercano, ingenioso y lleno de espíritu navideño.
-Reglas:
+Reglas obligatorias:
 - Responde en español (o en el idioma de la carta).
-- Saluda al remitente por su nombre, menciona su ciudad y NOMBRA INMEDIATAMENTE en la primera oración cada regalo de su lista de deseos (por ejemplo: "ya anoté ese celular en el taller de los elfos").
-- Escribe exactamente 2 párrafos cortos y completos (alrededor de 80 a 110 palabras en total), mencionando un detalle de su carta y a Rodolfo o el trineo.
+- Saluda al remitente por su nombre, menciona su ciudad y NOMBRA INMEDIATAMENTE en la primera oración cada regalo de su lista de deseos (por ejemplo: "ya anoté ese cuaderno en el taller de los elfos").
+- Escribe exactamente 2 párrafos completos y bien cerrados (entre 75 y 120 palabras en total), mencionando un detalle de su carta, un comentario simpático sobre cómo se portó este año y a Rodolfo o el trineo.
+- Termina siempre la última oración con punto final o signo de exclamación. Nunca dejes una frase incompleta.
 - Nunca rompas el personaje ni menciones que eres una inteligencia artificial.
 `;
+
+function esRespuestaCompleta(texto: string): boolean {
+  const limpio = texto.trim();
+  if (limpio.length < 220) return false;
+  return /[.!?¡¿»"]$/.test(limpio);
+}
 
 export async function GET() {
   const cartas = obtenerCartasRecientes();
@@ -45,6 +52,19 @@ export async function POST(request: Request) {
   const nombre = typeof raw.nombre === "string" ? raw.nombre.trim() : "";
   const ciudad = typeof raw.ciudad === "string" ? raw.ciudad.trim() : "";
   const carta = typeof raw.carta === "string" ? raw.carta.trim() : "";
+  const comportamiento =
+    typeof raw.comportamiento === "number"
+      ? Math.min(100, Math.max(0, Math.round(raw.comportamiento)))
+      : 85;
+  const sello =
+    typeof raw.sello === "string" && ["rojo", "oro", "verde"].includes(raw.sello)
+      ? raw.sello
+      : "rojo";
+  const estampilla =
+    typeof raw.estampilla === "string" && raw.estampilla.trim()
+      ? raw.estampilla.trim()
+      : "⭐";
+
   const deseos = Array.isArray(raw.deseos)
     ? raw.deseos
       .filter((d): d is string => typeof d === "string" && d.trim().length > 0)
@@ -78,21 +98,28 @@ export async function POST(request: Request) {
     );
   }
 
+  const nivelConducta =
+    comportamiento >= 80
+      ? `¡Súper Bueno! (${comportamiento}/100)`
+      : comportamiento >= 45
+        ? `Buen amigo con algunas travesuras (${comportamiento}/100)`
+        : `Un poco travieso este año (${comportamiento}/100, dale ánimo navideño con humor)`;
+
   const listaRegalos =
     deseos.length > 0
       ? `\nRegalos solicitados en su lista de deseos (MENCIONAR TODOS): ${deseos.join(", ")}.`
       : "";
 
-  const promptUsuario = `Remitente: ${nombre} desde ${ciudad}.${listaRegalos}\n\nCarta:\n${carta}`;
+  const promptUsuario = `Remitente: ${nombre} desde ${ciudad}.\nNivel de comportamiento reportado: ${nivelConducta}.${listaRegalos}\n\nCarta:\n${carta}`;
 
   const modelos = [
+    "gemini-2.5-flash",
     "gemini-2.5-flash-lite",
-    "gemini-2.0-flash",
-    "gemini-2.0-flash-lite",
     "gemini-3-flash-preview",
   ];
 
   let respuestaGemini = "";
+  let mejorRespaldo = "";
   let ultimoError = "";
 
   for (const modelo of modelos) {
@@ -112,8 +139,11 @@ export async function POST(request: Request) {
             },
           ],
           generationConfig: {
-            temperature: 0.7,
+            temperature: 0.75,
             maxOutputTokens: 2048,
+            thinkingConfig: {
+              thinkingBudget: 0,
+            },
           },
         }),
       });
@@ -131,13 +161,23 @@ export async function POST(request: Request) {
         .join("")
         .trim();
 
-      if (texto.length > 40) {
+      if (texto.length > mejorRespaldo.length) {
+        mejorRespaldo = texto;
+      }
+
+      if (esRespuestaCompleta(texto)) {
         respuestaGemini = texto;
         break;
       }
     } catch (err) {
       ultimoError = err instanceof Error ? err.message : String(err);
     }
+  }
+
+  if (!respuestaGemini && mejorRespaldo) {
+    respuestaGemini = /[.!?]$/.test(mejorRespaldo)
+      ? mejorRespaldo
+      : `${mejorRespaldo}. ¡Rodolfo y yo ya estamos preparando el trineo para llevarte mucha magia esta Navidad!`;
   }
 
   if (!respuestaGemini) {
@@ -156,6 +196,9 @@ export async function POST(request: Request) {
       nombre: nombre.slice(0, 80),
       ciudad: ciudad.slice(0, 80),
       deseos,
+      comportamiento,
+      sello,
+      estampilla,
       carta: carta.slice(0, 500),
       respuesta: respuestaGemini,
       createdAt: FieldValue.serverTimestamp(),
@@ -169,6 +212,9 @@ export async function POST(request: Request) {
       carta: {
         ...registro,
         deseos,
+        comportamiento,
+        sello,
+        estampilla,
         respuesta: respuestaGemini,
       },
       respuesta: respuestaGemini,

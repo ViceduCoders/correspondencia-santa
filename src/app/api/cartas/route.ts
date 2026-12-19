@@ -20,6 +20,10 @@ export async function GET() {
                 nombre: data.nombre || "Anónimo",
                 ciudad: data.ciudad || "",
                 deseos: Array.isArray(data.deseos) ? data.deseos : [],
+                comportamiento:
+                    typeof data.comportamiento === "number" ? data.comportamiento : 90,
+                sello: typeof data.sello === "string" ? data.sello : "rojo",
+                estampilla: typeof data.estampilla === "string" ? data.estampilla : "⭐",
                 carta: data.carta || "",
                 respuesta: data.respuesta || "",
                 createdAt: data.createdAt?.toDate

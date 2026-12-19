@@ -1,12 +1,19 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
+import html2canvas from "html2canvas-pro";
+
+type ColorSello = "rojo" | "oro" | "verde";
 
 interface CartaRegistro {
   codigo: string;
+  codigoCorto: string;
   nombre: string;
   ciudad: string;
   deseos: string[];
+  comportamiento: number;
+  sello: ColorSello;
+  estampilla: string;
   carta: string;
   respuesta: string;
   estadoTrineo: string;
@@ -36,12 +43,56 @@ const SUGERENCIAS_RAPIDAS = [
   },
 ];
 
+const ESTAMPILLAS = [
+  { emoji: "⭐", nombre: "Estrella Polar" },
+  { emoji: "🎄", nombre: "Árbol Nevado" },
+  { emoji: "🦌", nombre: "Rodolfo" },
+  { emoji: "🛷", nombre: "Trineo Express" },
+];
+
+const SELLOS_LACRE: { id: ColorSello; label: string; dotClass: string; badgeClass: string }[] = [
+  {
+    id: "rojo",
+    label: "Rojo Santa",
+    dotClass: "bg-[#B91C1C]",
+    badgeClass: "border-[#B91C1C] bg-[#B91C1C]/15 text-[#B91C1C]",
+  },
+  {
+    id: "oro",
+    label: "Oro Mágico",
+    dotClass: "bg-[#D97706]",
+    badgeClass: "border-[#B45309] bg-[#FBBF24]/25 text-[#92400E]",
+  },
+  {
+    id: "verde",
+    label: "Verde Duende",
+    dotClass: "bg-[#15803D]",
+    badgeClass: "border-[#15803D] bg-[#15803D]/15 text-[#14532D]",
+  },
+];
+
 const CONSEJOS_TOBY = [
-  "¡Hola! Soy Toby, el Elfo Ingeniero. ¡Cuéntale a Santa qué fue lo más bonito de tu año antes de pedir tus regalos!",
-  "Usa la Lista de regalos para añadir hasta 5 deseos específicos antes de enviar tu sobre.",
-  "Todas las cartas ahora se guardan en Cloud Firestore para que Santa nunca las olvide.",
+  "¡Hola! Soy Toby, el Elfo Ingeniero. Ahora puedes descargar tu postal en PNG y ver el Muro Público abajo.",
+  "Elige tu estampilla navideña y el color del sello de lacre para personalizar tu postal.",
+  "Todas las cartas se guardan en Cloud Firestore para que Santa nunca las olvide.",
   "Nuestra Estación Postal Ártica funciona con Gemini y Firestore en Google Cloud.",
 ];
+
+const MELODIA_NAVIDAD: [number, number][] = [
+  [329.63, 0.25], [329.63, 0.25], [329.63, 0.5],
+  [329.63, 0.25], [329.63, 0.25], [329.63, 0.5],
+  [329.63, 0.25], [392.0, 0.25], [261.63, 0.35], [293.66, 0.15], [329.63, 0.8],
+  [349.23, 0.25], [349.23, 0.25], [349.23, 0.35], [349.23, 0.15],
+  [349.23, 0.25], [329.63, 0.25], [329.63, 0.25], [329.63, 0.25],
+  [329.63, 0.25], [293.66, 0.25], [293.66, 0.25], [329.63, 0.25], [293.66, 0.5], [392.0, 0.5],
+];
+
+function formatearCodigoCorto(raw: string): string {
+  if (!raw) return "ARTICO-PEND";
+  if (raw.startsWith("ARTICO-") && raw.length <= 12) return raw;
+  const limpio = raw.replace(/[^a-zA-Z0-9]/g, "").toUpperCase();
+  return `ARTICO-${limpio.slice(0, 4) || "NOEL"}`;
+}
 
 function generarCodigoPolar() {
   const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -58,7 +109,12 @@ export default function Home() {
   const [deseos, setDeseos] = useState<string[]>([]);
   const [nuevoDeseo, setNuevoDeseo] = useState("");
   const [carta, setCarta] = useState("");
+  const [comportamiento, setComportamiento] = useState(90);
+  const [sello, setSello] = useState<ColorSello>("rojo");
+  const [estampilla, setEstampilla] = useState("⭐");
+
   const [cargando, setCargando] = useState(false);
+  const [descargandoPng, setDescargandoPng] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const [pestanaActiva, setPestanaActiva] = useState<"postal" | "rastrear">("postal");
@@ -72,6 +128,101 @@ export default function Home() {
   const [copiadoEnlace, setCopiadoEnlace] = useState(false);
   const [indiceConsejo, setIndiceConsejo] = useState(0);
   const [mostrarGloboToby, setMostrarGloboToby] = useState(true);
+
+  const postalRef = useRef<HTMLDivElement | null>(null);
+
+  const [tiempoRestante, setTiempoRestante] = useState({
+    dias: 0,
+    horas: 0,
+    minutos: 0,
+    segundos: 0,
+  });
+
+  const [musicaActiva, setMusicaActiva] = useState(false);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const timerMusicaRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const actualizarCuentaRegresiva = () => {
+      const ahora = new Date();
+      const anio = ahora.getFullYear();
+      let nochebuena = new Date(anio, 11, 24, 23, 59, 59);
+      if (ahora > nochebuena) {
+        nochebuena = new Date(anio + 1, 11, 24, 23, 59, 59);
+      }
+      const diff = Math.max(0, nochebuena.getTime() - ahora.getTime());
+      setTiempoRestante({
+        dias: Math.floor(diff / (1000 * 60 * 60 * 24)),
+        horas: Math.floor((diff / (1000 * 60 * 60)) % 24),
+        minutos: Math.floor((diff / 1000 / 60) % 60),
+        segundos: Math.floor((diff / 1000) % 60),
+      });
+    };
+
+    actualizarCuentaRegresiva();
+    const interval = window.setInterval(actualizarCuentaRegresiva, 1000);
+    return () => window.clearInterval(interval);
+  }, []);
+
+  const detenerMusica = () => {
+    if (timerMusicaRef.current) {
+      window.clearTimeout(timerMusicaRef.current);
+      timerMusicaRef.current = null;
+    }
+    if (audioCtxRef.current) {
+      audioCtxRef.current.close().catch(() => { });
+      audioCtxRef.current = null;
+    }
+    setMusicaActiva(false);
+  };
+
+  const iniciarMusica = () => {
+    const AudioContextClass =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!AudioContextClass) return;
+
+    const ctx = new AudioContextClass();
+    audioCtxRef.current = ctx;
+    setMusicaActiva(true);
+
+    let indiceNota = 0;
+    const tocarSiguienteNota = () => {
+      if (!audioCtxRef.current) return;
+      const [freq, dur] = MELODIA_NAVIDAD[indiceNota % MELODIA_NAVIDAD.length];
+
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(freq, ctx.currentTime);
+
+      gain.gain.setValueAtTime(0.06, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.0008, ctx.currentTime + dur * 0.95);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + dur);
+
+      indiceNota++;
+      const pausaExtra = indiceNota % MELODIA_NAVIDAD.length === 0 ? 900 : 40;
+      timerMusicaRef.current = window.setTimeout(tocarSiguienteNota, dur * 1000 + pausaExtra);
+    };
+
+    tocarSiguienteNota();
+  };
+
+  const toggleMusica = () => {
+    if (musicaActiva) {
+      detenerMusica();
+    } else {
+      iniciarMusica();
+    }
+  };
+
+  useEffect(() => {
+    return () => detenerMusica();
+  }, []);
 
   const cargarCartasFirestore = async () => {
     setCargandoHistorial(true);
@@ -87,24 +238,36 @@ export default function Home() {
             nombre: string;
             ciudad: string;
             deseos?: string[];
+            comportamiento?: number;
+            sello?: ColorSello;
+            estampilla?: string;
             carta?: string;
             respuesta: string;
             createdAt?: string | null;
-          }) => ({
-            codigo: item.codigo || `ARTICO-${item.id.slice(0, 4).toUpperCase()}`,
-            nombre: item.nombre,
-            ciudad: item.ciudad,
-            deseos: Array.isArray(item.deseos) ? item.deseos : [],
-            carta: item.carta || "",
-            respuesta: item.respuesta,
-            estadoTrineo: "Guardado en el Libro Oficial del Polo Norte (Firestore)",
-            fecha: item.createdAt
-              ? new Date(item.createdAt).toLocaleTimeString("es-PE", {
-                hour: "2-digit",
-                minute: "2-digit",
-              })
-              : "Reciente",
-          })
+          }) => {
+            const rawCode = item.codigo || item.id;
+            return {
+              codigo: rawCode,
+              codigoCorto: formatearCodigoCorto(rawCode),
+              nombre: item.nombre,
+              ciudad: item.ciudad,
+              deseos: Array.isArray(item.deseos) ? item.deseos : [],
+              comportamiento:
+                typeof item.comportamiento === "number" ? item.comportamiento : 90,
+              sello:
+                item.sello === "oro" || item.sello === "verde" ? item.sello : "rojo",
+              estampilla: item.estampilla || "⭐",
+              carta: item.carta || "",
+              respuesta: item.respuesta,
+              estadoTrineo: "Guardado en el Libro Oficial del Polo Norte (Firestore)",
+              fecha: item.createdAt
+                ? new Date(item.createdAt).toLocaleTimeString("es-PE", {
+                  hour: "2-digit",
+                  minute: "2-digit",
+                })
+                : "Reciente",
+            };
+          }
         );
         setHistorialCartas(mapeadas);
         setResultadoRastreo((prev) => prev || mapeadas[0] || null);
@@ -169,6 +332,9 @@ export default function Home() {
           ciudad: ciudad.trim(),
           carta: carta.trim(),
           deseos: listaDeseosFinal,
+          comportamiento,
+          sello,
+          estampilla,
         }),
       });
 
@@ -180,9 +346,13 @@ export default function Home() {
       const codigoGenerado = data?.carta?.id || generarCodigoPolar();
       const nuevaPostal: CartaRegistro = {
         codigo: codigoGenerado,
+        codigoCorto: formatearCodigoCorto(codigoGenerado),
         nombre: nombre.trim(),
         ciudad: ciudad.trim(),
         deseos: listaDeseosFinal,
+        comportamiento,
+        sello,
+        estampilla,
         carta: carta.trim(),
         respuesta: data.respuesta,
         estadoTrineo: "Guardado en Firestore • Cargado en el trineo de Rodolfo",
@@ -205,16 +375,37 @@ export default function Home() {
     }
   };
 
+  const handleDescargarPostalPng = async () => {
+    if (!postalRef.current || !postalActual) return;
+    setDescargandoPng(true);
+    try {
+      const canvas = await html2canvas(postalRef.current, {
+        scale: 2,
+        backgroundColor: null,
+        useCORS: true,
+      });
+      const dataUrl = canvas.toDataURL("image/png");
+      const link = document.createElement("a");
+      link.download = `Postal-Santa-${postalActual.codigoCorto}.png`;
+      link.href = dataUrl;
+      link.click();
+    } catch (err) {
+      console.error("Error exportando postal a PNG:", err);
+    } finally {
+      setDescargandoPng(false);
+    }
+  };
+
   const handleCopiarCodigo = () => {
     if (!postalActual) return;
-    navigator.clipboard.writeText(postalActual.codigo);
+    navigator.clipboard.writeText(postalActual.codigoCorto);
     setCopiadoCodigo(true);
     setTimeout(() => setCopiadoCodigo(false), 2000);
   };
 
   const handleCopiarEnlacePostal = () => {
     if (!postalActual) return;
-    const texto = `Postal Oficial de Santa (${postalActual.codigo}):\n${postalActual.respuesta}`;
+    const texto = `Postal Oficial de Santa (${postalActual.codigoCorto}):\n${postalActual.respuesta}`;
     navigator.clipboard.writeText(texto);
     setCopiadoEnlace(true);
     setTimeout(() => setCopiadoEnlace(false), 2000);
@@ -225,10 +416,16 @@ export default function Home() {
     const q = busquedaCodigo.trim().toUpperCase();
     const encontrado =
       historialCartas.find(
-        (c) => c.codigo.toUpperCase() === q || c.nombre.toUpperCase().includes(q)
+        (c) =>
+          c.codigoCorto.toUpperCase() === q ||
+          c.codigo.toUpperCase() === q ||
+          c.nombre.toUpperCase().includes(q)
       ) || null;
     setResultadoRastreo(encontrado);
   };
+
+  const obtenerBadgeSello = (color: ColorSello) =>
+    SELLOS_LACRE.find((s) => s.id === color)?.badgeClass || SELLOS_LACRE[0].badgeClass;
 
   const lucesNavidenas = [
     "#ef4444", "#fbbf24", "#22c55e", "#38bdf8", "#f97316",
@@ -239,8 +436,12 @@ export default function Home() {
   ];
 
   return (
-    <div className="relative min-h-screen overflow-x-hidden bg-gradient-to-b from-[#071917] via-[#0c2924] to-[#123831] text-[#FAF3E0] flex flex-col justify-between">
+    <div
+      id="inicio"
+      className="relative min-h-screen scroll-smooth overflow-x-hidden bg-gradient-to-b from-[#071917] via-[#0c2924] to-[#123831] text-[#FAF3E0] flex flex-col justify-between"
+    >
       <style>{`
+        html { scroll-behavior: smooth; }
         @keyframes bulbGlow {
           0%, 100% { opacity: 1; transform: scale(1); }
           50% { opacity: 0.55; transform: scale(0.92); }
@@ -270,7 +471,7 @@ export default function Home() {
       `}</style>
 
       {/* Guirnalda de Luces Navideñas Superior */}
-      <div className="pointer-events-none fixed top-0 left-0 right-0 z-30 flex justify-around px-2">
+      <div className="pointer-events-none fixed top-0 left-0 right-0 z-40 flex justify-around px-2">
         <svg className="absolute top-0 left-0 h-8 w-full" preserveAspectRatio="none" viewBox="0 0 1200 32">
           <path d="M0,4 Q150,24 300,6 T600,6 T900,6 T1200,6" stroke="#1f2937" strokeWidth="2.5" fill="none" />
         </svg>
@@ -288,6 +489,50 @@ export default function Home() {
           </div>
         ))}
       </div>
+
+      {/* NAVBAR SUPERIOR FLOTANTE */}
+      <nav className="sticky top-5 z-30 mx-auto mt-6 w-full max-w-6xl px-4">
+        <div className="relative flex flex-wrap items-center justify-between gap-3 overflow-hidden rounded-2xl border border-[#FBBF24]/60 bg-[#051c18]/90 px-4 py-2.5 shadow-[0_10px_30px_rgba(0,0,0,0.65)] backdrop-blur-md">
+          <img
+            src="/hero-navidad.jpg"
+            alt=""
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 h-full w-full object-cover object-top opacity-45"
+          />
+          <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#041814]/80 via-[#051c18]/65 to-[#041814]/80" />
+
+          <a href="#inicio" className="relative z-10 flex items-center gap-2 font-serif text-base font-extrabold text-[#FEF9C3]">
+            <span className="text-[#FBBF24]">✦</span>
+            <span>Oficina Postal Ártica</span>
+          </a>
+
+          <div className="relative z-10 hidden items-center gap-5 text-xs font-bold text-[#E2E8F0] md:flex">
+            <a href="#inicio" className="transition hover:text-[#FBBF24]">Inicio</a>
+            <a href="#como-funciona" className="transition hover:text-[#FBBF24]">Cómo funciona</a>
+            <a href="#escritorio" className="transition hover:text-[#FBBF24]">Escribir carta</a>
+            <a href="#muro" className="transition hover:text-[#FBBF24]">
+              Muro de Postales ({historialCartas.length})
+            </a>
+          </div>
+
+          <div className="relative z-10 flex items-center gap-2">
+            <span className="hidden rounded-full border border-[#FBBF24]/40 bg-[#14532D]/85 px-2.5 py-1 text-[11px] font-bold text-[#FDE68A] sm:inline-block">
+              {historialCartas.length} en Firestore
+            </span>
+            <button
+              type="button"
+              onClick={toggleMusica}
+              className={`flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-extrabold transition ${musicaActiva
+                ? "border-[#FDE68A] bg-[#FBBF24] text-[#451a03] shadow-[0_0_15px_rgba(251,191,36,0.6)]"
+                : "border-[#FBBF24]/60 bg-[#991B1B]/90 text-[#FAF3E0] hover:bg-[#B91C1C]"
+                }`}
+            >
+              <span>{musicaActiva ? "🔊" : "🎵"}</span>
+              <span>{musicaActiva ? "Sonando" : "Música"}</span>
+            </button>
+          </div>
+        </div>
+      </nav>
 
       {/* Escenario Ilustrado del Polo Norte (Fondo) */}
       <div className="pointer-events-none fixed inset-0 z-0 overflow-hidden">
@@ -370,23 +615,110 @@ export default function Home() {
       </div>
 
       {/* Contenido Principal */}
-      <main className="relative z-10 mx-auto w-full max-w-6xl px-4 pt-12 pb-8">
-        <header className="mb-7 text-center">
-          <div className="mb-2.5 inline-flex items-center gap-2 rounded-full border border-[#FBBF24]/50 bg-[#14532D]/80 px-4 py-1 text-xs font-semibold tracking-wide text-[#FDE68A] shadow-md backdrop-blur-sm">
-            Centro de Control Postal - Polo Norte
+      <main className="relative z-10 mx-auto w-full max-w-6xl px-4 pt-6 pb-14">
+        {/* SECCIÓN 1: HERO SECTION + CUENTA REGRESIVA */}
+        <header className="relative mb-8 overflow-hidden rounded-3xl border-2 border-[#FBBF24]/70 bg-[#06231e] p-6 text-center shadow-[0_20px_50px_rgba(0,0,0,0.65)] md:p-9">
+          {/* Imagen de fondo navideño dentro del Hero */}
+          <img
+            src="/hero-navidad.jpg"
+            alt=""
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 h-full w-full object-cover object-center opacity-75"
+          />
+          {/* Degradado suave para asegurar contraste en el centro */}
+          <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#041814]/55 via-[#06231e]/45 to-[#041814]/75" />
+
+          <div className="relative z-10">
+            <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-[#FBBF24]/70 bg-[#991B1B]/90 px-4 py-1 text-xs font-bold tracking-wide text-[#FEF3C7] shadow-md">
+              <span>🎄</span> Centro de Control Postal • Polo Norte
+            </div>
+
+            <h1 className="font-serif text-4xl font-extrabold tracking-tight text-[#FEF9C3] drop-shadow-[0_4px_14px_rgba(0,0,0,0.9)] md:text-5xl">
+              <span className="mr-2 text-[#FBBF24]">✦</span>
+              La Correspondencia de Santa
+              <span className="ml-2 text-[#FBBF24]">✦</span>
+            </h1>
+
+            <p className="mx-auto mt-3 max-w-2xl text-xs leading-relaxed text-[#F1F5F9] drop-shadow-[0_2px_8px_rgba(0,0,0,0.85)] sm:text-sm">
+              Redacta tu carta en la Estación Postal Ártica, recibe una respuesta personalizada desde
+              el taller de Laponia, descárgala en PNG y consérvala en el Libro Oficial de Santa.
+            </p>
+
+            <div className="mt-6 flex flex-col items-center justify-center gap-5 md:flex-row">
+              <a
+                href="#escritorio"
+                className="inline-flex items-center gap-2 rounded-xl border-2 border-[#FDE68A] bg-gradient-to-r from-[#B91C1C] to-[#991B1B] px-6 py-3 text-sm font-extrabold text-white shadow-[0_8px_25px_rgba(185,28,28,0.65)] transition hover:scale-105 hover:brightness-110"
+              >
+                <span>✍️</span> Escribir mi carta ahora
+              </a>
+
+              <div className="flex items-center gap-2 rounded-2xl border border-[#FBBF24]/55 bg-[#041512]/85 px-4 py-2 backdrop-blur-sm">
+                <span className="mr-1 hidden text-[11px] font-bold uppercase tracking-wider text-[#FDE68A] sm:inline">
+                  Despegue del trineo:
+                </span>
+                {[
+                  { label: "Días", val: tiempoRestante.dias },
+                  { label: "Hrs", val: tiempoRestante.horas },
+                  { label: "Min", val: tiempoRestante.minutos },
+                  { label: "Seg", val: tiempoRestante.segundos },
+                ].map((bloque) => (
+                  <div
+                    key={bloque.label}
+                    className="flex min-w-[46px] flex-col items-center rounded-lg border border-[#FBBF24]/35 bg-[#0c2924]/90 px-2 py-1"
+                  >
+                    <span className="font-mono text-sm font-extrabold text-[#FBBF24]">
+                      {String(bloque.val).padStart(2, "0")}
+                    </span>
+                    <span className="text-[9px] uppercase text-[#CBD5E1]">{bloque.label}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
           </div>
-          <h1 className="font-serif text-4xl font-extrabold tracking-tight text-[#FEF9C3] drop-shadow-[0_3px_12px_rgba(0,0,0,0.75)] md:text-5xl">
-            <span className="mr-2 text-[#FBBF24]">✦</span>
-            La Correspondencia de Santa
-            <span className="ml-2 text-[#FBBF24]">✦</span>
-          </h1>
-          <p className="mx-auto mt-2 max-w-2xl text-xs text-[#E2E8F0]/90 sm:text-sm">
-            Redacta tu carta en la Estación Postal Ártica, recibe tu código privado de rastreo y
-            abre tu postal sellada desde Laponia.
-          </p>
         </header>
 
-        <div className="grid grid-cols-1 gap-7 lg:grid-cols-12">
+        {/* SECCIÓN 2: BARRA DE 3 PASOS */}
+        <section id="como-funciona" className="mb-8 grid grid-cols-1 gap-3 md:grid-cols-3">
+          {[
+            {
+              paso: "01",
+              icono: "📜",
+              titulo: "Redacta y personaliza tu sobre",
+              desc: "Añade hasta 5 regalos, elige tu estampilla y sello de lacre.",
+            },
+            {
+              paso: "02",
+              icono: "🎅",
+              titulo: "Respuesta mágica desde Laponia",
+              desc: "Santa responde mencionando tu ciudad, deseos y conducta del año.",
+            },
+            {
+              paso: "03",
+              icono: "🖼️",
+              titulo: "Descarga en PNG y Muro Público",
+              desc: "Guarda tu postal en imagen y búscala en Cloud Firestore.",
+            },
+          ].map((item) => (
+            <div
+              key={item.paso}
+              className="flex items-center gap-3.5 rounded-2xl border border-[#FBBF24]/40 bg-[#06231e]/85 px-4 py-3 shadow-lg backdrop-blur-sm"
+            >
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#FBBF24]/60 bg-[#991B1B] text-lg shadow">
+                {item.icono}
+              </div>
+              <div>
+                <p className="text-xs font-extrabold text-[#FEF9C3]">
+                  <span className="mr-1.5 font-mono text-[#FBBF24]">{item.paso}.</span>
+                  {item.titulo}
+                </p>
+                <p className="mt-0.5 text-[11px] leading-snug text-[#CBD5E1]">{item.desc}</p>
+              </div>
+            </div>
+          ))}
+        </section>
+
+        {/* SECCIÓN 3: ESCRITORIO PRINCIPAL */}
+        <div id="escritorio" className="grid scroll-mt-24 grid-cols-1 gap-7 lg:grid-cols-12">
           {/* PANEL IZQUIERDO: Mesa de Redacción del Remitente */}
           <section className="lg:col-span-6">
             <div className="relative h-full rounded-2xl border-2 border-[#FBBF24]/80 bg-gradient-to-b from-[#991B1B]/95 via-[#881313]/95 to-[#6b0f0f]/95 p-6 shadow-[0_22px_50px_rgba(0,0,0,0.7)] backdrop-blur-md">
@@ -436,7 +768,7 @@ export default function Home() {
                   </div>
                 </div>
 
-                {/* Lista de regalos / deseos (opcional) */}
+                {/* Lista de regalos / deseos */}
                 <div>
                   <div className="mb-1 flex items-center justify-between text-xs">
                     <span className="font-semibold text-[#FEF3C7]">
@@ -495,12 +827,88 @@ export default function Home() {
                     <span className="font-mono text-[#FBBF24]">{carta.length} / 600</span>
                   </div>
                   <textarea
-                    rows={4}
+                    rows={3}
                     value={carta}
                     onChange={(e) => setCarta(e.target.value.slice(0, 600))}
                     placeholder="Querido Santa, bajo esta noche estrellada..."
                     className="w-full resize-none rounded-lg border border-[#FBBF24]/50 bg-[#FAF3E0] p-3 text-sm leading-relaxed text-[#1E293B] placeholder-[#64748B] focus:border-[#FBBF24] focus:outline-none"
                   />
+                </div>
+
+                {/* Medidor de Comportamiento */}
+                <div className="rounded-xl border border-[#FBBF24]/35 bg-black/25 p-3">
+                  <div className="mb-1.5 flex items-center justify-between text-xs">
+                    <span className="font-bold uppercase tracking-wider text-[#FDE68A]">
+                      ¿CÓMO TE PORTASTE ESTE AÑO?
+                    </span>
+                    <span className="rounded-full bg-[#FBBF24] px-2 py-0.5 font-mono text-[11px] font-extrabold text-[#451a03]">
+                      {comportamiento >= 80
+                        ? `¡Súper Bueno! ${comportamiento}%`
+                        : comportamiento >= 45
+                          ? `Buen amigo ${comportamiento}%`
+                          : `Travieso ${comportamiento}%`}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={comportamiento}
+                    onChange={(e) => setComportamiento(Number(e.target.value))}
+                    className="h-2 w-full cursor-pointer appearance-none rounded-lg bg-gradient-to-r from-red-500 via-amber-400 to-emerald-400 accent-[#FAF3E0]"
+                  />
+                  <div className="mt-1 flex justify-between text-[10px] font-semibold text-[#FEF3C7]/80">
+                    <span>😜 Travieso</span>
+                    <span>😊 Buen amigo</span>
+                    <span>😇 ¡Súper Bueno!</span>
+                  </div>
+                </div>
+
+                {/* Estampillas y Sello de Lacre */}
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="rounded-xl border border-[#FBBF24]/35 bg-black/25 p-2.5">
+                    <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-[#FDE68A]">
+                      ESTAMPILLA POLAR
+                    </p>
+                    <div className="flex gap-1.5">
+                      {ESTAMPILLAS.map((est) => (
+                        <button
+                          key={est.emoji}
+                          type="button"
+                          onClick={() => setEstampilla(est.emoji)}
+                          title={est.nombre}
+                          className={`flex h-9 w-9 items-center justify-center rounded-lg border-2 text-base transition ${estampilla === est.emoji
+                            ? "scale-105 border-[#FBBF24] bg-[#FAF3E0] shadow"
+                            : "border-dashed border-[#FAF3E0]/40 bg-white/10 hover:border-[#FBBF24]"
+                            }`}
+                        >
+                          {est.emoji}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl border border-[#FBBF24]/35 bg-black/25 p-2.5">
+                    <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-[#FDE68A]">
+                      SELLO DE LACRE
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {SELLOS_LACRE.map((item) => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => setSello(item.id)}
+                          className={`inline-flex items-center gap-1 rounded-full border px-2 py-1 text-[10px] font-extrabold transition ${sello === item.id
+                            ? "border-[#FDE68A] bg-[#FAF3E0] text-[#1E293B] shadow"
+                            : "border-white/25 bg-black/30 text-[#FAF3E0] hover:border-[#FBBF24]"
+                            }`}
+                        >
+                          <span className={`h-2.5 w-2.5 rounded-full ${item.dotClass}`} />
+                          {item.label.split(" ")[0]}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 </div>
 
                 {/* Inspiración rápida */}
@@ -536,10 +944,10 @@ export default function Home() {
                   {cargando ? (
                     <>
                       <span className="inline-block h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" />
-                      Los elfos están entregando tu carta...
+                      Los elfos están sellando y enviando tu carta...
                     </>
                   ) : (
-                    <>✉️ Enviar carta al Polo Norte</>
+                    <>✉️ Sellar y Enviar carta al Polo Norte</>
                   )}
                 </button>
               </form>
@@ -554,7 +962,7 @@ export default function Home() {
               <span className="pointer-events-none absolute bottom-2 left-2 text-xs text-[#FBBF24]/80">╚═</span>
               <span className="pointer-events-none absolute bottom-2 right-2 text-xs text-[#FBBF24]/80">═╝</span>
 
-              <div className="mb-3.5 border-b border-[#FBBF24]/35 pb-3 flex items-center justify-between">
+              <div className="mb-3.5 flex items-center justify-between border-b border-[#FBBF24]/35 pb-3">
                 <h2 className="flex items-center gap-2 font-serif text-2xl font-bold text-[#FAF3E0]">
                   <span>📮</span> Buzón Oficial de Santa
                 </h2>
@@ -568,8 +976,8 @@ export default function Home() {
                   type="button"
                   onClick={() => setPestanaActiva("postal")}
                   className={`rounded-lg border py-2 text-xs font-extrabold transition ${pestanaActiva === "postal"
-                      ? "border-[#FBBF24] bg-[#B91C1C] text-white shadow"
-                      : "border-[#FBBF24]/40 bg-[#052e16]/70 text-[#FEF3C7] hover:border-[#FBBF24]"
+                    ? "border-[#FBBF24] bg-[#B91C1C] text-white shadow"
+                    : "border-[#FBBF24]/40 bg-[#052e16]/70 text-[#FEF3C7] hover:border-[#FBBF24]"
                     }`}
                 >
                   Postal de Santa
@@ -578,8 +986,8 @@ export default function Home() {
                   type="button"
                   onClick={() => setPestanaActiva("rastrear")}
                   className={`rounded-lg border py-2 text-xs font-extrabold transition ${pestanaActiva === "rastrear"
-                      ? "border-[#FBBF24] bg-[#B91C1C] text-white shadow"
-                      : "border-[#FBBF24]/40 bg-[#052e16]/70 text-[#FEF3C7] hover:border-[#FBBF24]"
+                    ? "border-[#FBBF24] bg-[#B91C1C] text-white shadow"
+                    : "border-[#FBBF24]/40 bg-[#052e16]/70 text-[#FEF3C7] hover:border-[#FBBF24]"
                     }`}
                 >
                   Rastrear / Cartas recientes ({historialCartas.length})
@@ -594,7 +1002,7 @@ export default function Home() {
                         CÓDIGO DE RASTREO POLAR:
                       </span>
                       <span className="font-mono text-sm font-extrabold tracking-widest text-white">
-                        {postalActual ? postalActual.codigo : "ARTICO-PEND"}
+                        {postalActual ? postalActual.codigoCorto : "ARTICO-PEND"}
                       </span>
                     </div>
                     <button
@@ -608,7 +1016,7 @@ export default function Home() {
                   </div>
 
                   {postalActual ? (
-                    <div className="serrated-postal-border flex-1 rounded-xl p-2 shadow-xl">
+                    <div ref={postalRef} className="serrated-postal-border flex-1 rounded-xl p-2 shadow-xl">
                       <div className="relative flex h-full flex-col justify-between rounded-lg bg-[#FAF3E0] p-4 text-[#2C1810] sm:p-5">
                         <div>
                           <div className="flex items-center justify-between">
@@ -621,7 +1029,12 @@ export default function Home() {
                                 SANTA CLAUS
                               </h3>
                             </div>
-                            <span className="text-lg">🎄</span>
+                            <div
+                              title="Estampilla Postal Ártica"
+                              className="flex h-10 w-9 items-center justify-center rounded border-2 border-dashed border-[#991B1B] bg-white text-lg shadow-sm"
+                            >
+                              {postalActual.estampilla}
+                            </div>
                           </div>
                           <div className="my-2 border-b border-dashed border-[#B91C1C]/35" />
 
@@ -658,7 +1071,11 @@ export default function Home() {
                             </svg>
                           </div>
 
-                          <div className="flex h-16 w-16 flex-col items-center justify-center rounded-full border-2 border-dashed border-[#B91C1C] bg-[#B91C1C]/10 text-center text-[#B91C1C] -rotate-6">
+                          <div
+                            className={`flex h-16 w-16 flex-col items-center justify-center rounded-full border-2 border-dashed text-center -rotate-6 ${obtenerBadgeSello(
+                              postalActual.sello
+                            )}`}
+                          >
                             <span className="text-[7px] font-extrabold uppercase">SANTA CLAUS</span>
                             <span className="font-serif text-xs font-black">★ ★ ★</span>
                             <span className="text-[7px] font-extrabold uppercase">POLO NORTE</span>
@@ -673,38 +1090,45 @@ export default function Home() {
                         Tu postal sellada aparecerá aquí
                       </p>
                       <p className="mt-1 text-xs text-[#FEF3C7]/80">
-                        Redacta tu carta en la Mesa de Redacción y envíala para guardarla en Cloud
-                        Firestore y generar tu postal.
+                        Elige tu estampilla, sello de lacre y envía tu carta para guardarla en Cloud
+                        Firestore o selecciona cualquiera en el Muro Público abajo.
                       </p>
                     </div>
                   )}
 
-                  <div className="mt-3.5 flex items-center justify-between text-xs">
-                    <button
-                      type="button"
-                      onClick={handleCopiarEnlacePostal}
-                      disabled={!postalActual}
-                      className="rounded-lg border border-[#FBBF24]/60 bg-[#052e16]/85 px-3 py-1.5 font-bold text-[#FEF3C7] transition hover:border-[#FBBF24] disabled:opacity-40"
-                    >
-                      {copiadoEnlace ? "✓ Postal copiada" : "🔗 Copiar enlace de la postal"}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setPestanaActiva("rastrear")}
-                      className="font-bold text-[#FBBF24] hover:underline"
-                    >
-                      Ver cartas recientes →
-                    </button>
+                  {/* Botones de acción de la Postal: Descargar PNG y Copiar texto */}
+                  <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleDescargarPostalPng}
+                        disabled={!postalActual || descargandoPng}
+                        className="rounded-lg border border-[#FDE68A] bg-gradient-to-r from-[#FBBF24] to-[#D97706] px-3 py-1.5 font-extrabold text-[#451a03] shadow transition hover:brightness-110 disabled:opacity-40"
+                      >
+                        {descargandoPng ? "Generando PNG..." : "🖼️ Descargar Postal (PNG)"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleCopiarEnlacePostal}
+                        disabled={!postalActual}
+                        className="rounded-lg border border-[#FBBF24]/60 bg-[#052e16]/85 px-3 py-1.5 font-bold text-[#FEF3C7] transition hover:border-[#FBBF24] disabled:opacity-40"
+                      >
+                        {copiadoEnlace ? "✓ Copiada" : "📋 Copiar texto"}
+                      </button>
+                    </div>
+                    <a href="#muro" className="font-bold text-[#FBBF24] hover:underline">
+                      Ver muro público ↓
+                    </a>
                   </div>
                 </>
               ) : (
-                <div className="flex flex-1 flex-col space-y-3 overflow-y-auto max-h-[420px] pr-1">
+                <div className="flex max-h-[450px] flex-1 flex-col space-y-3 overflow-y-auto pr-1">
                   <form onSubmit={handleBuscarRastreo} className="flex gap-2">
                     <input
                       type="text"
                       value={busquedaCodigo}
                       onChange={(e) => setBusquedaCodigo(e.target.value)}
-                      placeholder="Buscar por código o nombre..."
+                      placeholder="Buscar por código (ARTICO-...) o nombre..."
                       className="flex-1 rounded-lg border border-[#FBBF24]/50 bg-[#FAF3E0] px-3 py-2 font-mono text-xs font-bold text-[#1E293B] focus:outline-none"
                     />
                     <button
@@ -719,7 +1143,7 @@ export default function Home() {
                     <div className="rounded-xl border border-[#FBBF24]/60 bg-[#052e16]/85 p-3.5 text-xs">
                       <div className="flex items-center justify-between border-b border-[#FBBF24]/25 pb-1.5">
                         <span className="font-mono font-extrabold text-[#FBBF24]">
-                          {resultadoRastreo.codigo}
+                          {resultadoRastreo.estampilla} {resultadoRastreo.codigoCorto}
                         </span>
                         <span className="rounded-full bg-emerald-500/20 px-2.5 py-0.5 font-bold text-emerald-300">
                           En Firestore
@@ -728,7 +1152,7 @@ export default function Home() {
                       <p className="mt-1.5 font-bold text-[#FAF3E0]">
                         {resultadoRastreo.nombre} ({resultadoRastreo.ciudad})
                       </p>
-                      <p className="mt-0.5 text-[#FEF3C7]/85 line-clamp-2">
+                      <p className="mt-0.5 line-clamp-2 text-[#FEF3C7]/85">
                         {resultadoRastreo.respuesta}
                       </p>
                       <button
@@ -744,7 +1168,6 @@ export default function Home() {
                     </div>
                   )}
 
-                  {/* Lista real de cartas recientes desde Cloud Firestore */}
                   <div className="space-y-2">
                     <div className="flex items-center justify-between">
                       <p className="text-[11px] font-bold uppercase tracking-wider text-[#FDE68A]">
@@ -780,10 +1203,10 @@ export default function Home() {
                         >
                           <div className="flex items-center justify-between">
                             <span className="font-bold text-[#FAF3E0]">
-                              {item.nombre} • {item.ciudad}
+                              {item.estampilla} {item.nombre} • {item.ciudad}
                             </span>
-                            <span className="font-mono text-[10px] text-[#FBBF24]">
-                              {item.codigo}
+                            <span className="font-mono text-[11px] font-bold text-[#FBBF24]">
+                              {item.codigoCorto}
                             </span>
                           </div>
                           <p className="mt-1 line-clamp-2 text-[11px] text-[#FEF3C7]/80">
@@ -798,6 +1221,101 @@ export default function Home() {
             </div>
           </section>
         </div>
+
+        {/* SECCIÓN 4: MURO PÚBLICO DE POSTALES DEL POLO NORTE */}
+        <section id="muro" className="mt-12 scroll-mt-24">
+          <div className="mb-6 flex flex-wrap items-end justify-between gap-3 border-b border-[#FBBF24]/35 pb-4">
+            <div>
+              <span className="inline-block rounded-full border border-[#FBBF24]/50 bg-[#991B1B]/80 px-3 py-0.5 text-[11px] font-bold uppercase tracking-wider text-[#FDE68A]">
+                Libro Oficial en Cloud Firestore
+              </span>
+              <h2 className="mt-1.5 font-serif text-3xl font-extrabold text-[#FEF9C3]">
+                ✨ Muro Público de Postales del Polo Norte
+              </h2>
+              <p className="mt-1 text-xs text-[#CBD5E1]">
+                Haz clic en cualquier postal registrada para abrirla arriba en el Buzón Oficial y
+                descargarla en PNG.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={cargarCartasFirestore}
+              className="rounded-xl border border-[#FBBF24]/60 bg-[#06231e]/90 px-4 py-2 text-xs font-extrabold text-[#FDE68A] transition hover:border-[#FBBF24] hover:bg-[#14532D]"
+            >
+              🔄 Actualizar muro ({historialCartas.length})
+            </button>
+          </div>
+
+          {cargandoHistorial ? (
+            <div className="rounded-2xl border border-[#FBBF24]/30 bg-[#06231e]/75 p-8 text-center text-sm text-[#FEF3C7]">
+              Cargando postales desde el archivo del Polo Norte...
+            </div>
+          ) : historialCartas.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-[#FBBF24]/40 bg-[#06231e]/75 p-8 text-center text-sm text-[#FEF3C7]">
+              Aún no hay cartas en el muro. ¡Sé el primero en enviar la tuya!
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
+              {historialCartas.map((item) => (
+                <article
+                  key={item.codigo}
+                  className="flex flex-col justify-between rounded-2xl border border-[#FBBF24]/50 bg-gradient-to-b from-[#FAF3E0] to-[#f3e7c9] p-4 text-[#2C1810] shadow-[0_14px_30px_rgba(0,0,0,0.45)] transition hover:-translate-y-1 hover:border-[#FBBF24]"
+                >
+                  <div>
+                    <div className="flex items-center justify-between border-b border-dashed border-[#B91C1C]/35 pb-2.5">
+                      <div>
+                        <span className="font-mono text-[11px] font-extrabold text-[#991B1B]">
+                          {item.codigoCorto}
+                        </span>
+                        <h3 className="font-serif text-base font-black text-[#1E293B]">
+                          {item.nombre} <span className="font-normal text-[#64748B]">• {item.ciudad}</span>
+                        </h3>
+                      </div>
+                      <span className="flex h-9 w-8 items-center justify-center rounded border border-dashed border-[#991B1B] bg-white text-base shadow-sm">
+                        {item.estampilla}
+                      </span>
+                    </div>
+
+                    {item.deseos.length > 0 && (
+                      <div className="mt-2.5 flex flex-wrap gap-1">
+                        {item.deseos.map((d, idx) => (
+                          <span
+                            key={idx}
+                            className="rounded-full bg-[#15803D]/15 px-2 py-0.5 text-[10px] font-bold text-[#14532D]"
+                          >
+                            🎁 {d}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+
+                    <p className="mt-3 line-clamp-4 font-serif text-xs leading-relaxed text-[#2C1810]">
+                      “{item.respuesta}”
+                    </p>
+                  </div>
+
+                  <div className="mt-4 flex items-center justify-between border-t border-[#B91C1C]/20 pt-2.5">
+                    <span className="text-[10px] font-bold text-[#64748B]">
+                      Conducta: {item.comportamiento}%
+                    </span>
+                    <a
+                      href="#escritorio"
+                      onClick={() => {
+                        setPostalActual(item);
+                        setResultadoRastreo(item);
+                        setPestanaActiva("postal");
+                      }}
+                      className="rounded-lg bg-[#B91C1C] px-3 py-1 text-[11px] font-extrabold text-white transition hover:bg-[#991B1B]"
+                    >
+                      Abrir postal →
+                    </a>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+        </section>
       </main>
 
       {/* Asistente Flotante: Toby, el Elfo Ingeniero */}
